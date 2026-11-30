@@ -3,7 +3,6 @@
 [![PkgGoDev](https://pkg.go.dev/badge/github.com/containerd/nri)](https://pkg.go.dev/github.com/containerd/nri)
 [![Build Status](https://github.com/containerd/nri/workflows/CI/badge.svg)](https://github.com/containerd/nri/actions?query=workflow%3ACI)
 [![codecov](https://codecov.io/gh/containerd/nri/branch/main/graph/badge.svg)](https://codecov.io/gh/containerd/nri)
-[![Go Report Card](https://goreportcard.com/badge/github.com/containerd/nri)](https://goreportcard.com/report/github.com/containerd/nri)
 
 *This project is currently in DRAFT status*
 
@@ -37,11 +36,12 @@ request and provide a response, both as JSON data.
 
 Plugins in NRI are daemon-like entities. A single instance of a plugin is
 now responsible for handling the full stream of NRI events and requests. A
-unix-domain socket is used as the transport for communication. Instead of
-JSON requests and responses NRI is defined as a formal, protobuf-based
-'NRI plugin protocol' which is compiled into ttRPC bindings. This should
-result in improved communication efficiency with lower per-message overhead,
-and enable straightforward implementation of stateful NRI plugins.
+unix-domain socket (by default `/var/run/nri/nri.sock`) is used as the transport
+for communication. Instead of JSON requests and responses NRI is defined as a
+formal, protobuf-based 'NRI plugin protocol' which is compiled into ttRPC
+bindings. This should result in improved communication efficiency with lower
+per-message overhead, and enable straightforward implementation of stateful
+NRI plugins.
 
 ## Components
 
@@ -219,6 +219,8 @@ the first NRI, containerd and CRI-O versions each was available in.
 | process ID              | v0.2.0    | v1.7.0     | v1.26.0 |
 | Linux namespaces        | v0.2.0    | v1.7.0     | v1.26.0 |
 | IP addresses            | v0.8.0    | v2.1.0     | v1.32.0 |
+| effective namespaces    | v0.13.0   | unimplemented | unimplemented |
+| user namespace mappings | v0.13.0   | unimplemented | unimplemented |
 
 ### Container Data and Available Lifecycle Events
 
@@ -295,9 +297,27 @@ NRI, containerd and CRI-O versions each property was first available in.
 | container user, groups                 | v0.11.0   | unimplemented | unimplemented |
 | container extra status                 | v0.10.0   | unimplemented | unimplemented |
 | container image name and digests       | v0.13.0   | v2.4.0        | unimplemented |
+| effective namespaces                   | v0.13.0   | unimplemented | unimplemented |
 
 Apart from data identifying the container, these pieces of information
 represent the corresponding data in the container's [OCI Spec](https://github.com/opencontainers/runtime-spec/blob/main/spec.md).
+
+### Effective Namespaces
+
+The Linux namespaces of a pod or a container are the ones in the OCI Spec.
+They do not tell whether a namespace is the one of the host. A missing entry
+means the same as an entry that points at the namespace of the host.
+Runtimes differ in which one they use.
+
+The effective namespaces add this information. The runtime reports a mode for
+each namespace it knows about. A mode is the namespace of the node, the
+namespace of the pod, a namespace private to the container, or the namespace
+of another container. `NAMESPACE_UNKNOWN`, and a missing entry, mean that the
+runtime reported nothing for that namespace.
+
+`pkg/api/api.proto` documents the modes in use for each namespace, and the
+uid and gid mappings of the user namespace of a pod. The `pkg/api` package
+has helpers for reading them.
 
 ### Container Adjustment
 
@@ -588,6 +608,25 @@ access to these sockets and can act as NRI or Device Plugins. See the
 [related documentation](https://kubernetes.io/docs/concepts/security/)
 and [best practices](https://kubernetes.io/docs/setup/best-practices/enforcing-pod-security-standards/)
 about Kubernetes security.
+
+In SELinux-enabled environments, containerized plugins may require an
+appropriate SELinux type configured in the pod's security context to access
+the host socket. Kubernetes and the host operating system's SELinux
+implementation determine the style used for SELinux options. As an example
+on distributions using Fedora/RHEL-style policies, `spc_t` (Super Privileged
+Container) can be used to allow host socket access:
+```yaml
+spec:
+  template:
+    spec:
+      containers:
+        - name: plugin
+          ...
+          securityContext:
+            ...
+            seLinuxOptions:
+              type: spc_t
+```
 
 ## API Stability
 
