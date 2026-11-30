@@ -628,7 +628,7 @@ func (p *criPodSandbox) GetLinuxNamespaces() []*api.LinuxNamespace {
 		namespaces = api.FromOCILinuxNamespaces(p.spec.Linux.Namespaces)
 	}
 
-	// Filter out stale network namespaces (netns is torn down before RemovePodSandbox).
+	// Filter out a stale network namespace.
 	return slices.DeleteFunc(namespaces, func(ns *api.LinuxNamespace) bool {
 		if ns.GetType() != "network" {
 			return false
@@ -639,6 +639,42 @@ func (p *criPodSandbox) GetLinuxNamespaces() []*api.LinuxNamespace {
 		_, err := os.Stat(ns.GetPath())
 		return err != nil && errors.Is(err, os.ErrNotExist)
 	})
+}
+
+func (p *criPodSandbox) GetEffectiveNamespaces() []*api.LinuxNamespaceInfo {
+	if p.Sandbox == nil {
+		return nil
+	}
+	return effectivePodNamespaces(p.Config, p.spec, p.networkNamespacePath())
+}
+
+func (p *criPodSandbox) GetUidMappings() []*api.LinuxIDMapping {
+	if p.Sandbox == nil {
+		return nil
+	}
+	uids, _ := usernsIDMappings(p.Config)
+	return uids
+}
+
+func (p *criPodSandbox) GetGidMappings() []*api.LinuxIDMapping {
+	if p.Sandbox == nil {
+		return nil
+	}
+	_, gids := usernsIDMappings(p.Config)
+	return gids
+}
+
+func (p *criPodSandbox) networkNamespacePath() string {
+	if p.NetNS == nil {
+		return ""
+	}
+
+	// Filter out a stale network namespace.
+	path := p.NetNS.GetPath()
+	if _, err := os.Stat(path); err != nil && errors.Is(err, os.ErrNotExist) {
+		return ""
+	}
+	return path
 }
 
 func (p *criPodSandbox) GetPodLinuxOverhead() *api.LinuxResources {
@@ -906,6 +942,26 @@ func (c *criContainer) GetLinuxNamespaces() []*api.LinuxNamespace {
 		return nil
 	}
 	return api.FromOCILinuxNamespaces(c.spec.Linux.Namespaces)
+}
+
+func (c *criContainer) GetEffectiveNamespaces() []*api.LinuxNamespaceInfo {
+	var ctrCfg *cri.ContainerConfig
+	if c.meta != nil {
+		ctrCfg = c.meta.Config
+	}
+	return effectiveContainerNamespaces(c.podConfig(), ctrCfg, c.spec)
+}
+
+func (c *criContainer) podConfig() *cri.PodSandboxConfig {
+	if c.api == nil || c.meta == nil {
+		return nil
+	}
+
+	pod, err := c.api.cri.SandboxStore().Get(c.meta.SandboxID)
+	if err != nil {
+		return nil
+	}
+	return pod.Config
 }
 
 func (c *criContainer) GetLinuxDevices() []*api.LinuxDevice {
